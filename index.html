@@ -60,6 +60,13 @@
         <span id="micStatusText">सुन रहा हूँ... पाठ शुरू करें</span>
       </div>
       <div class="mic-status-actions">
+        <button type="button" class="ctrl-btn mini-btn toggle-btn" id="musicModeBtn" aria-pressed="true" title="YouTube या तेज़ पाठ के लिए कम शब्दों में तुरंत मैच">🎵 तेज़ मोड</button>
+        <select id="autoPaceSelect" class="ctrl-btn mini-btn pace-select" title="यदि संगीत बहुत तेज़ हो तो ऑटो-स्क्रॉल गति चुनें">
+          <option value="0">ऑटो: बंद</option>
+          <option value="5200">ऑटो: धीमा</option>
+          <option value="3600">ऑटो: मध्यम</option>
+          <option value="2400">ऑटो: तेज़</option>
+        </select>
         <button type="button" class="ctrl-btn mini-btn" id="prevLineBtn" title="पिछली पंक्ति">◀</button>
         <button type="button" class="ctrl-btn mini-btn" id="nextLineBtn" title="अगली पंक्ति">▶</button>
         <button type="button" class="ctrl-btn mini-btn stop-btn" id="stopMicBtn">रोकें</button>

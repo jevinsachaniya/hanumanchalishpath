@@ -188,6 +188,9 @@ function normalizeHindi(text) {
   return text
     .toLowerCase()
     .replace(/[।॥,\-.'"!?()[\]{}:;]/g, " ")
+    .replace(/ज्ञ/g, "ग्य")
+    .replace(/क्ष/g, "छ")
+    .replace(/ृ/g, "रि")
     .replace(/[ँंण]/g, "न")
     .replace(/व/g, "ब")
     .replace(/[शष]/g, "स")
@@ -435,31 +438,42 @@ function bigramSimilarity(a, b) {
   return (2 * overlap) / (setA.size + setB.size);
 }
 
-function scoreLineMatch(spokenWords, entry) {
-  if (spokenWords.length === 0) return 0;
-  const tailWords = spokenWords.slice(-8);
-  const tailNorm = tailWords.join(" ");
+function scoreSlice(sliceWords, entry) {
+  if (sliceWords.length === 0) return 0;
+  const sliceNorm = sliceWords.join(" ");
 
   let wordHits = 0;
   entry.words.forEach((w) => {
-    if (tailWords.some((sw) => sw === w || (sw.length >= 3 && w.length >= 3 && (sw.includes(w) || w.includes(sw))))) {
+    if (
+      sliceWords.some(
+        (sw) => sw === w || (sw.length >= 3 && w.length >= 3 && (sw.includes(w) || w.includes(sw)))
+      )
+    ) {
       wordHits += 1;
     }
   });
 
   const wordScore = wordHits / Math.max(1, entry.words.length);
-  const charScore = bigramSimilarity(tailNorm, entry.norm);
+  const charScore = bigramSimilarity(sliceNorm, entry.norm);
   return wordScore * 0.65 + charScore * 0.35;
 }
 
-function findBestMatchingLine(transcript) {
+function scoreLineMatch(spokenWords, entry) {
+  if (spokenWords.length === 0) return 0;
+  // Short tail catches the first 2-3 words of the next line immediately; longer tail catches full phrases
+  const shortScore = scoreSlice(spokenWords.slice(-3), entry);
+  const longScore = scoreSlice(spokenWords.slice(-7), entry);
+  return Math.max(shortScore, longScore);
+}
+
+function findBestMatchingLine(transcript, isMusicMode) {
   const norm = normalizeHindi(transcript);
   if (!norm) return -1;
   const spokenWords = norm.split(" ").filter(Boolean);
   if (spokenWords.length === 0) return -1;
 
-  // 1. Prefer lines near the current reading position (forward-biased)
-  const windowStart = Math.max(0, currentLineIndex);
+  // 1. Prefer immediate next lines (forward-biased for instant transition)
+  const windowStart = Math.max(0, currentLineIndex + 1);
   const windowEnd = Math.min(LINE_ENTRIES.length - 1, currentLineIndex + 5);
   let bestIdx = -1;
   let bestScore = 0;
@@ -472,11 +486,18 @@ function findBestMatchingLine(transcript) {
     }
   }
 
-  if (bestScore >= 0.34) {
+  const forwardThreshold = isMusicMode ? 0.22 : 0.30;
+  if (bestScore >= forwardThreshold) {
     return bestIdx;
   }
 
-  // 2. Fallback: global search in case user started from the middle or skipped ahead
+  // 2. Check if user is still on current line before jumping globally
+  const currentScore = scoreLineMatch(spokenWords, LINE_ENTRIES[currentLineIndex]);
+  if (currentScore >= forwardThreshold) {
+    return currentLineIndex;
+  }
+
+  // 3. Fallback: global search in case user started from the middle or skipped ahead
   let globalIdx = -1;
   let globalScore = 0;
   for (let i = 0; i < LINE_ENTRIES.length; i += 1) {
@@ -487,22 +508,54 @@ function findBestMatchingLine(transcript) {
     }
   }
 
-  return globalScore >= 0.5 ? globalIdx : -1;
+  return globalScore >= 0.50 ? globalIdx : -1;
 }
 
 function setupMicSync() {
   const toggleBtn = document.getElementById("toggleMicSync");
   const statusBar = document.getElementById("micStatusBar");
   const statusText = document.getElementById("micStatusText");
+  const musicModeBtn = document.getElementById("musicModeBtn");
+  const autoPaceSelect = document.getElementById("autoPaceSelect");
   const stopBtn = document.getElementById("stopMicBtn");
   const prevBtn = document.getElementById("prevLineBtn");
   const nextBtn = document.getElementById("nextLineBtn");
 
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   let recognition = null;
+  let isMusicMode = true;
+  let autoPaceTimer = null;
+
+  const clearAutoPace = () => {
+    if (autoPaceTimer) {
+      clearInterval(autoPaceTimer);
+      autoPaceTimer = null;
+    }
+  };
+
+  const resetAutoPace = () => {
+    clearAutoPace();
+    const intervalMs = Number(autoPaceSelect.value);
+    if (isMicSyncActive && intervalMs > 0) {
+      autoPaceTimer = setInterval(() => {
+        if (currentLineIndex < LINE_ENTRIES.length - 1) {
+          setActiveLine(currentLineIndex + 1, true);
+        }
+      }, intervalMs);
+    }
+  };
+
+  musicModeBtn.addEventListener("click", () => {
+    isMusicMode = !isMusicMode;
+    musicModeBtn.setAttribute("aria-pressed", String(isMusicMode));
+    musicModeBtn.textContent = isMusicMode ? "🎵 तेज़ मोड" : "🎙️ सामान्य";
+  });
+
+  autoPaceSelect.addEventListener("change", resetAutoPace);
 
   const stopSync = (message) => {
     isMicSyncActive = false;
+    clearAutoPace();
     document.body.classList.remove("mic-sync-active");
     toggleBtn.setAttribute("aria-pressed", "false");
     toggleBtn.textContent = "🎙️ लाइव पाठ";
@@ -538,23 +591,25 @@ function setupMicSync() {
     toggleBtn.setAttribute("aria-pressed", "true");
     toggleBtn.textContent = "🎙️ लाइव: चालू";
     statusBar.hidden = false;
-    statusText.textContent = "सुन रहा हूँ... पाठ शुरू करें";
+    statusText.textContent = "सुन रहा हूँ... पाठ या YouTube शुरू करें";
     setActiveLine(currentLineIndex, true);
+    resetAutoPace();
 
     recognition.onresult = (event) => {
-      let combined = "";
-      for (let i = Math.max(0, event.resultIndex - 1); i < event.results.length; i += 1) {
-        combined += " " + event.results[i][0].transcript;
+      let latest = "";
+      for (let i = event.resultIndex; i < event.results.length; i += 1) {
+        latest += " " + event.results[i][0].transcript;
       }
-      const trimmed = combined.trim();
+      const trimmed = latest.trim();
       if (!trimmed) return;
 
       const preview = trimmed.split(/\s+/).slice(-6).join(" ");
       statusText.textContent = `सुना: "${preview}"`;
 
-      const matchedIdx = findBestMatchingLine(trimmed);
+      const matchedIdx = findBestMatchingLine(trimmed, isMusicMode);
       if (matchedIdx !== -1 && matchedIdx !== currentLineIndex) {
         setActiveLine(matchedIdx, true);
+        resetAutoPace();
       }
     };
 
@@ -562,7 +617,7 @@ function setupMicSync() {
       if (event.error === "not-allowed" || event.error === "service-not-allowed") {
         stopSync("माइक की अनुमति नहीं मिली। कृपया ब्राउज़र में Mic Allow करें (HTTPS/localhost आवश्यक है)।");
       } else if (event.error === "no-speech") {
-        statusText.textContent = "आवाज़ नहीं आ रही... पाठ जारी रखें";
+        statusText.textContent = "आवाज़ नहीं आ रही... (तेज़ संगीत में ऑटो-गति चुन सकते हैं)";
       } else if (event.error === "network") {
         statusText.textContent = "नेटवर्क त्रुटि — इंटरनेट कनेक्शन जांचें";
       }
@@ -570,11 +625,14 @@ function setupMicSync() {
 
     recognition.onend = () => {
       if (isMicSyncActive) {
-        try {
-          recognition.start();
-        } catch (_) {
-          // ignore rapid restart errors
-        }
+        setTimeout(() => {
+          if (!isMicSyncActive) return;
+          try {
+            recognition.start();
+          } catch (_) {
+            // ignore rapid restart errors
+          }
+        }, 60);
       }
     };
 
@@ -597,10 +655,12 @@ function setupMicSync() {
 
   prevBtn.addEventListener("click", () => {
     setActiveLine(Math.max(0, currentLineIndex - 1), true);
+    resetAutoPace();
   });
 
   nextBtn.addEventListener("click", () => {
     setActiveLine(Math.min(LINE_ENTRIES.length - 1, currentLineIndex + 1), true);
+    resetAutoPace();
   });
 }
 
