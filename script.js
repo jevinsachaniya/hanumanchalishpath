@@ -192,16 +192,21 @@ function normalizeHindi(text) {
     .replace(/क्ष/g, "छ")
     .replace(/ृ/g, "रि")
     .replace(/[ँंण]/g, "न")
+    .replace(/[अआ]/g, "अ")
     .replace(/व/g, "ब")
     .replace(/[शष]/g, "स")
     .replace(/ड़/g, "ड")
     .replace(/ढ़/g, "ढ")
-    .replace(/ी/g, "ि")
-    .replace(/ू/g, "ु")
-    .replace(/ै/g, "े")
-    .replace(/ौ/g, "ो")
+    .replace(/[िी]/g, "ि")
+    .replace(/[ुू]/g, "ु")
+    .replace(/[ेै]/g, "े")
+    .replace(/[ोौ]/g, "ो")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+function normalizeSpaceless(text) {
+  return normalizeHindi(text).replace(/\s+/g, "");
 }
 
 function toDevanagariNumber(num) {
@@ -256,12 +261,15 @@ function createVerseCard(verse, label) {
     hiPara.appendChild(lineSpan);
 
     const norm = normalizeHindi(lineText);
+    const enNorm = verse.en.split("\n")[hiLines.indexOf(lineText)] || "";
     LINE_ENTRIES.push({
       index: lineIndex,
       el: lineSpan,
       card,
       raw: lineText,
       norm,
+      compact: norm.replace(/\s+/g, ""),
+      enCompact: enNorm.toLowerCase().replace(/[^a-z]/g, ""),
       words: norm.split(" ").filter(Boolean)
     });
   });
@@ -438,77 +446,124 @@ function bigramSimilarity(a, b) {
   return (2 * overlap) / (setA.size + setB.size);
 }
 
+function getTrigrams(str) {
+  const list = [];
+  if (str.length < 3) {
+    if (str.length > 0) list.push(str);
+    return list;
+  }
+  for (let i = 0; i <= str.length - 3; i += 1) {
+    list.push(str.slice(i, i + 3));
+  }
+  return list;
+}
+
+function trigramContainment(spokenCompact, lineCompact) {
+  if (!spokenCompact || !lineCompact) return 0;
+  if (spokenCompact.length >= 5 && lineCompact.includes(spokenCompact)) {
+    return 0.95;
+  }
+  const spokenTrigrams = getTrigrams(spokenCompact);
+  const lineSet = new Set(getTrigrams(lineCompact));
+  if (spokenTrigrams.length === 0 || lineSet.size === 0) return 0;
+
+  let hits = 0;
+  spokenTrigrams.forEach((tg) => {
+    if (lineSet.has(tg)) hits += 1;
+  });
+
+  // Containment: how much of what was just spoken matches this line
+  const containment = hits / spokenTrigrams.length;
+  // Coverage: prevents tiny 2-char accidental matches
+  const coverage = hits / lineSet.size;
+  return containment * 0.72 + coverage * 0.28;
+}
+
 function scoreSlice(sliceWords, entry) {
   if (sliceWords.length === 0) return 0;
-  const sliceNorm = sliceWords.join(" ");
+  const spokenCompact = sliceWords.join("").replace(/[^a-z\u0900-\u097f]/g, "");
+  const isLatin = /^[a-z]+$/.test(spokenCompact);
+  const targetCompact = isLatin ? entry.enCompact : entry.compact;
+
+  const trigramScore = trigramContainment(spokenCompact, targetCompact);
 
   let wordHits = 0;
   entry.words.forEach((w) => {
     if (
       sliceWords.some(
-        (sw) => sw === w || (sw.length >= 3 && w.length >= 3 && (sw.includes(w) || w.includes(sw)))
+        (sw) => sw === w || (sw.length >= 2 && w.length >= 2 && (sw.includes(w) || w.includes(sw)))
       )
     ) {
       wordHits += 1;
     }
   });
-
   const wordScore = wordHits / Math.max(1, entry.words.length);
-  const charScore = bigramSimilarity(sliceNorm, entry.norm);
-  return wordScore * 0.65 + charScore * 0.35;
+
+  return Math.max(trigramScore, wordScore * 0.75 + trigramScore * 0.25);
 }
 
 function scoreLineMatch(spokenWords, entry) {
   if (spokenWords.length === 0) return 0;
-  // Short tail catches the first 2-3 words of the next line immediately; longer tail catches full phrases
-  const shortScore = scoreSlice(spokenWords.slice(-3), entry);
-  const longScore = scoreSlice(spokenWords.slice(-7), entry);
-  return Math.max(shortScore, longScore);
+  const s3 = scoreSlice(spokenWords.slice(-3), entry);
+  const s6 = scoreSlice(spokenWords.slice(-6), entry);
+  return Math.max(s3, s6);
 }
 
-function findBestMatchingLine(transcript, isMusicMode) {
-  const norm = normalizeHindi(transcript);
-  if (!norm) return -1;
-  const spokenWords = norm.split(" ").filter(Boolean);
-  if (spokenWords.length === 0) return -1;
+function findBestMatchingLine(transcripts, isMusicMode) {
+  let bestOverallIdx = -1;
+  let bestOverallScore = 0;
 
-  // 1. Prefer immediate next lines (forward-biased for instant transition)
-  const windowStart = Math.max(0, currentLineIndex + 1);
-  const windowEnd = Math.min(LINE_ENTRIES.length - 1, currentLineIndex + 5);
-  let bestIdx = -1;
-  let bestScore = 0;
+  transcripts.forEach((rawText) => {
+    const norm = normalizeHindi(rawText);
+    if (!norm) return;
+    const spokenWords = norm.split(" ").filter(Boolean);
+    if (spokenWords.length === 0) return;
 
-  for (let i = windowStart; i <= windowEnd; i += 1) {
-    const score = scoreLineMatch(spokenWords, LINE_ENTRIES[i]);
-    if (score > bestScore) {
-      bestScore = score;
-      bestIdx = i;
+    // 1. Prefer immediate next lines (forward-biased for instant transition)
+    const windowStart = Math.max(0, currentLineIndex + 1);
+    const windowEnd = Math.min(LINE_ENTRIES.length - 1, currentLineIndex + 6);
+    let winIdx = -1;
+    let winScore = 0;
+
+    for (let i = windowStart; i <= windowEnd; i += 1) {
+      const score = scoreLineMatch(spokenWords, LINE_ENTRIES[i]);
+      if (score > winScore) {
+        winScore = score;
+        winIdx = i;
+      }
     }
-  }
 
-  const forwardThreshold = isMusicMode ? 0.22 : 0.30;
-  if (bestScore >= forwardThreshold) {
-    return bestIdx;
-  }
-
-  // 2. Check if user is still on current line before jumping globally
-  const currentScore = scoreLineMatch(spokenWords, LINE_ENTRIES[currentLineIndex]);
-  if (currentScore >= forwardThreshold) {
-    return currentLineIndex;
-  }
-
-  // 3. Fallback: global search in case user started from the middle or skipped ahead
-  let globalIdx = -1;
-  let globalScore = 0;
-  for (let i = 0; i < LINE_ENTRIES.length; i += 1) {
-    const score = scoreLineMatch(spokenWords, LINE_ENTRIES[i]);
-    if (score > globalScore) {
-      globalScore = score;
-      globalIdx = i;
+    const forwardThreshold = isMusicMode ? 0.28 : 0.36;
+    if (winScore >= forwardThreshold && winScore > bestOverallScore) {
+      bestOverallScore = winScore;
+      bestOverallIdx = winIdx;
+      return;
     }
-  }
 
-  return globalScore >= 0.50 ? globalIdx : -1;
+    // 2. Check if user is still on current line
+    const currentScore = scoreLineMatch(spokenWords, LINE_ENTRIES[currentLineIndex]);
+    if (currentScore >= forwardThreshold) {
+      return;
+    }
+
+    // 3. Global search in case user started from Chaupai 1 (skipping Doha) or jumped
+    let globalIdx = -1;
+    let globalScore = 0;
+    for (let i = 0; i < LINE_ENTRIES.length; i += 1) {
+      const score = scoreLineMatch(spokenWords, LINE_ENTRIES[i]);
+      if (score > globalScore) {
+        globalScore = score;
+        globalIdx = i;
+      }
+    }
+
+    if (globalScore >= 0.48 && globalScore > bestOverallScore) {
+      bestOverallScore = globalScore;
+      bestOverallIdx = globalIdx;
+    }
+  });
+
+  return bestOverallIdx;
 }
 
 function setupMicSync() {
@@ -523,6 +578,10 @@ function setupMicSync() {
 
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   let recognition = null;
+  let ws = null;
+  let audioCtx = null;
+  let mediaStream = null;
+  let processorNode = null;
   let isMusicMode = true;
   let autoPaceTimer = null;
 
@@ -553,9 +612,33 @@ function setupMicSync() {
 
   autoPaceSelect.addEventListener("change", resetAutoPace);
 
+  const cleanupWhisper = () => {
+    if (processorNode) {
+      processorNode.disconnect();
+      processorNode = null;
+    }
+    if (audioCtx) {
+      audioCtx.close().catch(() => {});
+      audioCtx = null;
+    }
+    if (mediaStream) {
+      mediaStream.getTracks().forEach((t) => t.stop());
+      mediaStream = null;
+    }
+    if (ws) {
+      try {
+        ws.close();
+      } catch (_) {
+        // ignore close errors
+      }
+      ws = null;
+    }
+  };
+
   const stopSync = (message) => {
     isMicSyncActive = false;
     clearAutoPace();
+    cleanupWhisper();
     document.body.classList.remove("mic-sync-active");
     toggleBtn.setAttribute("aria-pressed", "false");
     toggleBtn.textContent = "🎙️ लाइव पाठ";
@@ -574,7 +657,20 @@ function setupMicSync() {
     }
   };
 
-  const startSync = () => {
+  const processTranscripts = (transcriptList, prefixLabel) => {
+    const primary = transcriptList[0];
+    if (!primary) return;
+    const preview = primary.split(/\s+/).slice(-6).join(" ");
+    statusText.textContent = `${prefixLabel}: "${preview}"`;
+
+    const matchedIdx = findBestMatchingLine(transcriptList, isMusicMode);
+    if (matchedIdx !== -1 && matchedIdx !== currentLineIndex) {
+      setActiveLine(matchedIdx, true);
+      resetAutoPace();
+    }
+  };
+
+  const startBrowserFallback = () => {
     if (!SpeechRecognition) {
       stopSync("यह ब्राउज़र वॉइस पहचान सपोर्ट नहीं करता। कृपया Chrome या Safari का उपयोग करें।");
       return;
@@ -584,33 +680,23 @@ function setupMicSync() {
     recognition.lang = "hi-IN";
     recognition.continuous = true;
     recognition.interimResults = true;
-    recognition.maxAlternatives = 1;
+    recognition.maxAlternatives = 3;
 
-    isMicSyncActive = true;
-    document.body.classList.add("mic-sync-active");
-    toggleBtn.setAttribute("aria-pressed", "true");
-    toggleBtn.textContent = "🎙️ लाइव: चालू";
-    statusBar.hidden = false;
-    statusText.textContent = "सुन रहा हूँ... पाठ या YouTube शुरू करें";
-    setActiveLine(currentLineIndex, true);
-    resetAutoPace();
+    statusText.textContent = "ब्राउज़र माइक चालू... पाठ शुरू करें";
 
     recognition.onresult = (event) => {
-      let latest = "";
+      const altTranscripts = ["", "", ""];
       for (let i = event.resultIndex; i < event.results.length; i += 1) {
-        latest += " " + event.results[i][0].transcript;
+        const res = event.results[i];
+        for (let a = 0; a < 3; a += 1) {
+          const t = res[a] ? res[a].transcript : res[0].transcript;
+          altTranscripts[a] += " " + t;
+        }
       }
-      const trimmed = latest.trim();
-      if (!trimmed) return;
-
-      const preview = trimmed.split(/\s+/).slice(-6).join(" ");
-      statusText.textContent = `सुना: "${preview}"`;
-
-      const matchedIdx = findBestMatchingLine(trimmed, isMusicMode);
-      if (matchedIdx !== -1 && matchedIdx !== currentLineIndex) {
-        setActiveLine(matchedIdx, true);
-        resetAutoPace();
-      }
+      processTranscripts(
+        altTranscripts.map((s) => s.trim()).filter(Boolean),
+        "सुना"
+      );
     };
 
     recognition.onerror = (event) => {
@@ -640,6 +726,91 @@ function setupMicSync() {
       recognition.start();
     } catch (_) {
       stopSync("माइक शुरू नहीं हो सका। कृपया पुनः प्रयास करें।");
+    }
+  };
+
+  const startWhisperSync = async () => {
+    try {
+      const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+      ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
+      ws.binaryType = "arraybuffer";
+
+      mediaStream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: true
+        }
+      });
+
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      audioCtx = new AudioCtx({ sampleRate: 16000 });
+      const source = audioCtx.createMediaStreamSource(mediaStream);
+      processorNode = audioCtx.createScriptProcessor(4096, 1, 1);
+
+      processorNode.onaudioprocess = (e) => {
+        if (!isMicSyncActive || !ws || ws.readyState !== WebSocket.OPEN) return;
+        const input = e.inputBuffer.getChannelData(0);
+        const pcm16 = new Int16Array(input.length);
+        for (let i = 0; i < input.length; i += 1) {
+          const s = Math.max(-1, Math.min(1, input[i]));
+          pcm16[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+        }
+        ws.send(pcm16.buffer);
+      };
+
+      source.connect(processorNode);
+      processorNode.connect(audioCtx.destination);
+
+      ws.onopen = () => {
+        statusText.textContent = "🤖 Whisper AI चालू — पाठ या YouTube शुरू करें";
+      };
+
+      ws.onmessage = (event) => {
+        try {
+          const data = JSON.parse(event.data);
+          if (data.text) {
+            processTranscripts([data.text], "🤖 Whisper");
+          }
+        } catch (_) {
+          // ignore malformed payload
+        }
+      };
+
+      ws.onerror = () => {
+        if (isMicSyncActive) {
+          cleanupWhisper();
+          startBrowserFallback();
+        }
+      };
+    } catch (_) {
+      cleanupWhisper();
+      startBrowserFallback();
+    }
+  };
+
+  const startSync = async () => {
+    isMicSyncActive = true;
+    document.body.classList.add("mic-sync-active");
+    toggleBtn.setAttribute("aria-pressed", "true");
+    toggleBtn.textContent = "🎙️ लाइव: चालू";
+    statusBar.hidden = false;
+    statusText.textContent = "माइक शुरू हो रहा है...";
+    setActiveLine(currentLineIndex, true);
+    resetAutoPace();
+
+    let hasWhisperServer = false;
+    try {
+      const resp = await fetch("/api/health", { cache: "no-store" });
+      if (resp.ok) hasWhisperServer = true;
+    } catch (_) {
+      hasWhisperServer = false;
+    }
+
+    if (hasWhisperServer && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+      await startWhisperSync();
+    } else {
+      startBrowserFallback();
     }
   };
 
