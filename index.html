@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>श्री हनुमान चालीसा | Shri Hanuman Chalisa</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Noto+Sans+Devanagari:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600&family=Tiro+Devanagari+Hindi:ital@0;1&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="reading-progress" id="readingProgress" aria-hidden="true"></div>
+
+  <header class="hero">
+    <div class="hero-ornament" aria-hidden="true">
+      <svg viewBox="0 0 120 24" class="ornament-svg">
+        <path d="M5 12 H45 M75 12 H115" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+        <circle cx="60" cy="12" r="5" fill="none" stroke="currentColor" stroke-width="1.5" />
+        <circle cx="60" cy="12" r="2" fill="currentColor" />
+      </svg>
+    </div>
+    <p class="invocation">॥ श्री गणेशाय नमः ॥</p>
+    <h1 class="main-title">श्री हनुमान चालीसा</h1>
+    <p class="subtitle">गोस्वामी तुलसीदास कृत</p>
+  </header>
+
+  <nav class="toolbar" aria-label="Reading Controls">
+    <div class="toolbar-inner">
+      <div class="control-group" role="group" aria-label="Font Size">
+        <button type="button" class="ctrl-btn" id="fontDecrease" title="फ़ॉन्ट छोटा करें">अ-</button>
+        <span class="font-label" id="fontLabel">मध्यम</span>
+        <button type="button" class="ctrl-btn" id="fontIncrease" title="फ़ॉन्ट बड़ा करें">अ+</button>
+      </div>
+
+      <button type="button" class="ctrl-btn toggle-btn" id="toggleTranslit" aria-pressed="false">
+        Hinglish: बंद
+      </button>
+
+      <button type="button" class="ctrl-btn toggle-btn" id="toggleTheme" aria-pressed="false">
+        🌙 संध्या मोड
+      </button>
+
+      <button type="button" class="ctrl-btn toggle-btn mic-btn" id="toggleMicSync" aria-pressed="false">
+        🎙️ लाइव पाठ
+      </button>
+
+      <div class="paath-counter" title="पूर्ण पाठ संख्या">
+        <span>पाठ:</span>
+        <strong id="paathCount">0</strong>
+        <button type="button" class="ctrl-btn reset-btn" id="resetCount" title="गिनती रीसेट करें">↺</button>
+      </div>
+    </div>
+    <div class="mic-status-bar" id="micStatusBar" hidden>
+      <div class="mic-status-left">
+        <span class="mic-pulse" aria-hidden="true"></span>
+        <span id="micStatusText">सुन रहा हूँ... पाठ शुरू करें</span>
+      </div>
+      <div class="mic-status-actions">
+        <button type="button" class="ctrl-btn mini-btn" id="prevLineBtn" title="पिछली पंक्ति">◀</button>
+        <button type="button" class="ctrl-btn mini-btn" id="nextLineBtn" title="अगली पंक्ति">▶</button>
+        <button type="button" class="ctrl-btn mini-btn stop-btn" id="stopMicBtn">रोकें</button>
+      </div>
+    </div>
+  </nav>
+
+  <main class="container" id="chalisaContainer">
+    <section class="chalisa-section" aria-labelledby="opening-doha-heading">
+      <div class="section-header">
+        <h2 id="opening-doha-heading" class="section-title">दोहा</h2>
+      </div>
+      <div id="openingDohaList" class="verse-list"></div>
+    </section>
+
+    <section class="chalisa-section" aria-labelledby="chaupai-heading">
+      <div class="section-header">
+        <h2 id="chaupai-heading" class="section-title">चौपाई</h2>
+        <p class="section-hint">पढ़ते समय किसी भी चौपाई पर टैप करके उसे हाइलाइट कर सकते हैं</p>
+      </div>
+      <div id="chaupaiList" class="verse-list"></div>
+    </section>
+
+    <section class="chalisa-section" aria-labelledby="closing-doha-heading">
+      <div class="section-header">
+        <h2 id="closing-doha-heading" class="section-title">दोहा</h2>
+      </div>
+      <div id="closingDohaList" class="verse-list"></div>
+    </section>
+
+    <div class="completion-box">
+      <p class="closing-chant">॥ सियावर रामचन्द्र की जय ॥ पवनसुत हनुमान की जय ॥</p>
+      <button type="button" class="complete-btn" id="completePaathBtn">
+        🙏 पाठ पूर्ण हुआ (+1 जोड़ें)
+      </button>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <p>॥ जय श्री राम ॥ जय बजरंगबली ॥</p>
+  </footer>
+
+  <script src="script.js"></script>
+</body>
+</html>
